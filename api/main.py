@@ -256,10 +256,42 @@ def process_incident_autonomously(incident_id: str, run_id: str, event_data: str
         print(f"[Pipeline ❌] Incident {incident_id} FAILED: {err_msg}")
         store.update_incident(incident_id, status="failed", errors=[err_msg])
 
+def priority_from_severity(severity: int) -> str:
+    if severity >= 85:
+        return "CRITICAL"
+    if severity >= 70:
+        return "HIGH"
+    if severity >= 40:
+        return "MEDIUM"
+    return "LOW"
+
+def severity_to_score(severity) -> int:
+    if isinstance(severity, int):
+        return severity
+
+    mapping = {
+        "critical": 95,
+        "high": 80,
+        "medium": 50,
+        "low": 25,
+    }
+
+    return mapping.get(str(severity).lower(), 50)
+
 def run_pipeline(incident_id: str, run_id: str, event_data: str) -> None:
     """Queues the incident. Now initially handled by the Supervisor in the worker."""
-    INCIDENT_QUEUE.put("MEDIUM", incident_id, run_id, event_data)
-    print(f"[Queue ⏳] Incident {incident_id} queued for triage.")
+    stored_incident = store.get_incident(incident_id) or {}
+    severity = stored_incident.get("severity") or 0
+
+    try:
+        severity = int(severity)
+    except (TypeError, ValueError):
+        severity = 0
+
+    priority = priority_from_severity(severity)
+    store.update_incident(incident_id, priority=priority)
+    INCIDENT_QUEUE.put(priority, incident_id, run_id, event_data)
+    print(f"[Queue] Incident {incident_id} queued for {priority} triage.")
 
 
 @app.get("/metrics")
@@ -373,7 +405,7 @@ def get_monitoring_status():
 
 
 @app.post("/events/ingest")
-async def ingest_runtime_event(event: RuntimeEvent):
+async def ingest_runtime_event(event: RuntimeEvent, background_tasks: BackgroundTasks):
     """
     Primary intake for REAL application/agent events.
     Rules are evaluated on every ingestion.
@@ -387,13 +419,43 @@ async def ingest_runtime_event(event: RuntimeEvent):
     store.increment_live_events()
 
     # 2. Run rule engine evaluation
-    incident = evaluate_event(event)
+    live_incident = evaluate_event(event)
 
-    if incident:
-        # 3. If a rule triggered, add to live incident list
-        store.add_live_incident(incident.dict())
-        print(f"🚨 [Detection] INCIDENT CREATED: {incident.type} for agent {event.agentId}")
-        return {"status": "incident_detected", "incident_id": incident.id}
+    if live_incident:
+        run_id = store.get_run_id()
+        raw_payload = {
+            "content": live_incident.description,
+            "event": event.dict(),
+            "live_incident": live_incident.dict(),
+        }
+        incident = build_base_incident(
+            source=live_incident.source,
+            event_type=live_incident.type,
+            actor=event.agentId,
+            raw_payload=raw_payload,
+            severity=severity_to_score(live_incident.severity),
+            incident_id=live_incident.id,
+            run_id=run_id,
+        )
+        incident.mode = SENTINEL_MODE
+        store.create_incident(incident)
+        if hasattr(store, "add_live_incident"):
+            store.add_live_incident(live_incident.dict())
+
+        event_data = (
+            f"[{incident.source}] {incident.event_type} | Actor: {incident.actor} | "
+            f"Severity: {incident.severity} | Description: {live_incident.description} | "
+            f"Payload: {event.dict()}"
+        )
+        background_tasks.add_task(run_pipeline, incident.incident_id, run_id, event_data)
+
+        print(f"[Detection] INCIDENT CREATED: {incident.event_type} for agent {event.agentId}")
+        return {
+            "status": "incident_detected",
+            "incident_id": incident.incident_id,
+            "run_id": run_id,
+            "processing": True,
+        }
 
     return {"status": "processed", "incident_detected": False}
 
@@ -469,11 +531,19 @@ def analyze_single_event(log: EventLog, background_tasks: BackgroundTasks):
     Single-event analysis. Creates an isolated incident not tied to a simulation run.
     Useful for manual testing of individual events.
     """
-    run_id = store.get_run_id() or "manual"
-    incident_id = str(uuid.uuid4())[:8]
-    store.create_incident(incident_id, run_id, log.event_data, mode=SENTINEL_MODE)
-    background_tasks.add_task(run_pipeline, incident_id, run_id, log.event_data)
-    return {"status": "queued", "incident_id": incident_id, "run_id": run_id}
+    run_id = store.get_run_id()
+    incident = build_base_incident(
+        source="manual",
+        event_type="ANALYZE_EVENT",
+        actor="manual",
+        raw_payload={"content": log.event_data},
+        severity=50,
+        run_id=run_id,
+    )
+    incident.mode = SENTINEL_MODE
+    store.create_incident(incident)
+    background_tasks.add_task(run_pipeline, incident.incident_id, run_id, log.event_data)
+    return {"status": "queued", "incident_id": incident.incident_id, "run_id": run_id}
 
 
 @app.post("/ingest-event")
