@@ -1,4 +1,6 @@
 import os
+from typing import Optional
+
 from web3 import Web3
 from web3.middleware import ExtraDataToPOAMiddleware
 from api.schemas import EvidenceObject, IncidentDetection, AttestationResult

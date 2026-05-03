@@ -1,4 +1,6 @@
 import os
+from typing import Dict, List, Optional
+
 from langchain_openai import ChatOpenAI
 from api.schemas import IncidentDetection, InvestigationResult, EvidenceObject, AttestationResult
 

@@ -3,7 +3,7 @@ Sentinel Rule Engine
 Evaluates real-time events against security policies to detect malicious intent.
 """
 
-from typing import List, Optional, Tuple
+from typing import Optional
 from api.schemas import RuntimeEvent, LiveIncident
 import uuid
 from datetime import datetime, timezone
@@ -40,7 +40,7 @@ def evaluate_event(event: RuntimeEvent) -> Optional[LiveIncident]:
     # 3. Outbound HTTP to Untrusted Domains
     if event.eventType == "outbound_http":
         dest = (event.destination or "").lower()
-        if any(dom in dest for f in UNTRUSTED_DOMAINS):
+        if any(dom in dest for dom in UNTRUSTED_DOMAINS):
             detections.append(f"Outbound connection to suspected C2 domain: {dest}")
             severity = "critical"
             incident_type = "c2_communication_detected"

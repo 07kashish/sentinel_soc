@@ -8,6 +8,8 @@ yarn-error.log*
 # Hardhat
 artifacts/
 cache/
+blockchain/artifacts/
+blockchain/cache/
 typechain/
 typechain-types/
 coverage/
@@ -16,20 +18,34 @@ coverage.json
 
 # Environments
 .env
+*.env
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
+synthesis_credentials.json
+*.pem
+*.key
 
 # Python
 __pycache__/
+*.pyc
 *.py[cod]
 *$py.class
 venv/
 .venv/
 env/
 .env/
+.pytest_cache/
 
 # OS
 .DS_Store
 Thumbs.db
+
+# Runtime output
+logs/
+reports/
+
+# Editors
+.vscode/
+.idea/

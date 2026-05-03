@@ -1,5 +1,7 @@
 import hashlib
 import json
+from typing import Optional
+
 from api.schemas import IncidentDetection, InvestigationResult, EvidenceObject
 from eth_hash.auto import keccak
 
