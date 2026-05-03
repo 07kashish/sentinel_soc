@@ -97,6 +97,35 @@ Sentinel can operate in two distinct modes configured via `.env`:
         2.  **Prompt Monitor**: Detects injection and instruction override attempts.
         3.  **Wallet Monitor**: Identifies unauthorized signing and suspicious contract calls.
 
+## Observe Mode vs Protect Mode
+
+### Observe Mode
+
+- Current pilot mode.
+- Agent actions are logged to Sentinel.
+- Sentinel detects risky behavior.
+- Sentinel creates incidents.
+- Sentinel investigates and generates reports.
+- Sentinel recommends response actions.
+- Best for early pilots because it is safe and easy to integrate.
+
+### Protect Mode
+
+- Next enforcement mode.
+- Agent asks Sentinel before executing high-risk tool calls.
+- Sentinel returns `allow`, `warn`, `require_approval`, or `block`.
+- Useful for sensitive resources like:
+  - `.env`
+  - Databases
+  - Customer records
+  - Payment/wallet actions
+  - Outbound HTTP requests
+  - Code execution tools
+
+Sentinel starts in Observe Mode for pilot safety. For teams that want stronger protection, we can enable Protect Mode for selected high-risk tools after approval.
+
+We begin by monitoring and investigating AI-agent runtime behavior. As customers trust the system, Sentinel becomes an enforcement layer that can block dangerous tool calls or require human approval.
+
 ## 📡 Live Ingestion API
 
 Sentinel provides specialized endpoints to normalize and ingest events from different sources:

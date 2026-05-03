@@ -2,6 +2,33 @@
 
 Sentinel SOC is a software-delivered AI security analyst for AI agents. It monitors runtime events from agents, detects risky behavior, investigates incidents, generates reports, and recommends response actions.
 
+## Observe Mode vs Protect Mode
+
+### Observe Mode
+
+- Current pilot mode
+- Agent actions are logged to Sentinel
+- Sentinel detects risky behavior
+- Sentinel creates incidents
+- Sentinel investigates and generates reports
+- Sentinel recommends response actions
+- Best for early pilots because it is safe and easy to integrate
+
+### Protect Mode
+
+- Next enforcement mode
+- Agent asks Sentinel before executing high-risk tool calls
+- Sentinel returns `allow`, `warn`, `require_approval`, or `block`
+- Useful for sensitive resources like:
+  - `.env`
+  - Databases
+  - Customer records
+  - Payment/wallet actions
+  - Outbound HTTP requests
+  - Code execution tools
+
+Sentinel starts in Observe Mode for pilot safety. For teams that want stronger protection, we can enable Protect Mode for selected high-risk tools after approval.
+
 ## Prerequisites
 
 - Python

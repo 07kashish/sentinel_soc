@@ -14,4 +14,14 @@ Sentinel detects prompt injection and sensitive file access, then creates a CRIT
 
 The report explains what happened, why it was risky, what evidence was collected, and what response actions are recommended. In this case, Sentinel recommends containing the agent, blocking the unsafe action path, and reviewing guardrails around file access and secret handling.
 
+## Observe Mode vs Protect Mode
+
+In today's pilot, Sentinel runs in Observe Mode: agent actions are logged, risky behavior is detected, incidents are created, investigations and reports are generated, and response actions are recommended. This is safe for early pilots because teams get visibility without changing agent execution paths.
+
+Protect Mode is the next enforcement mode. In Protect Mode, an agent asks Sentinel before executing high-risk tool calls. Sentinel can return `allow`, `warn`, `require_approval`, or `block` for sensitive resources like `.env`, databases, customer records, payment/wallet actions, outbound HTTP requests, and code execution tools.
+
+Sentinel starts in Observe Mode for pilot safety. For teams that want stronger protection, we can enable Protect Mode for selected high-risk tools after approval.
+
 Traditional SOC tools see alerts after damage happens. Sentinel monitors the AI-agent behavior layer directly and helps teams move from Observe Mode to Protect Mode.
+
+We begin by monitoring and investigating AI-agent runtime behavior. As customers trust the system, Sentinel becomes an enforcement layer that can block dangerous tool calls or require human approval.
