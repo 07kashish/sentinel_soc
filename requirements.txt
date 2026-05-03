@@ -51,6 +51,7 @@ propcache==0.4.1
 pycryptodome==3.23.0
 pydantic==2.12.5
 pydantic_core==2.41.5
+pytest==9.0.2
 python-dotenv==1.2.2
 pyunormalize==17.0.0
 

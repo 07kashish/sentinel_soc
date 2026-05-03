@@ -3,7 +3,16 @@
 
 import requests
 import json
+import os
 import time
+
+if __name__ != "__main__" and os.getenv("RUN_LIVE_SOURCE_TESTS") != "1":
+    import pytest
+
+    pytest.skip(
+        "Skipping live source integration tests; set RUN_LIVE_SOURCE_TESTS=1 and run the API on localhost:8000 to enable.",
+        allow_module_level=True,
+    )
 
 API = "http://localhost:8000"
 
