@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from fastapi import FastAPI, BackgroundTasks, HTTPException
+from fastapi import FastAPI, BackgroundTasks, Depends, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -92,6 +92,15 @@ if SENTINEL_MODE == "demo":
     from simulation.demo_events import SIMULATION_EVENTS
 else:
     SIMULATION_EVENTS = []
+
+
+def verify_api_key(authorization: Optional[str] = Header(default=None)) -> None:
+    api_key = os.getenv("SENTINEL_API_KEY")
+    if not api_key:
+        return
+
+    if authorization != f"Bearer {api_key}":
+        raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 
 # ── Archive Helpers ──────────────────────────────────────────────────────────
@@ -281,13 +290,7 @@ def severity_to_score(severity) -> int:
 def run_pipeline(incident_id: str, run_id: str, event_data: str) -> None:
     """Queues the incident. Now initially handled by the Supervisor in the worker."""
     stored_incident = store.get_incident(incident_id) or {}
-    severity = stored_incident.get("severity") or 0
-
-    try:
-        severity = int(severity)
-    except (TypeError, ValueError):
-        severity = 0
-
+    severity = severity_to_score(stored_incident.get("severity"))
     priority = priority_from_severity(severity)
     store.update_incident(incident_id, priority=priority)
     INCIDENT_QUEUE.put(priority, incident_id, run_id, event_data)
@@ -405,7 +408,11 @@ def get_monitoring_status():
 
 
 @app.post("/events/ingest")
-async def ingest_runtime_event(event: RuntimeEvent, background_tasks: BackgroundTasks):
+async def ingest_runtime_event(
+    event: RuntimeEvent,
+    background_tasks: BackgroundTasks,
+    _: None = Depends(verify_api_key),
+):
     """
     Primary intake for REAL application/agent events.
     Rules are evaluated on every ingestion.
@@ -461,7 +468,7 @@ async def ingest_runtime_event(event: RuntimeEvent, background_tasks: Background
 
 
 @app.post("/simulate-attack")
-async def simulate_attack():
+async def simulate_attack(background_tasks: BackgroundTasks):
     """
     Developer tool to verify detection by injecting a malicious event.
     """
@@ -477,7 +484,7 @@ async def simulate_attack():
     )
     
     # We use the same ingestion logic to prove the detection engine works
-    return await ingest_runtime_event(attack_event)
+    return await ingest_runtime_event(attack_event, background_tasks)
 
 
 @app.get("/incidents")
@@ -547,7 +554,11 @@ def analyze_single_event(log: EventLog, background_tasks: BackgroundTasks):
 
 
 @app.post("/ingest-event")
-async def ingest_event(event: IngestedEvent, background_tasks: BackgroundTasks):
+async def ingest_event(
+    event: IngestedEvent,
+    background_tasks: BackgroundTasks,
+    _: None = Depends(verify_api_key),
+):
     """
     Production ingestion endpoint. 
     Accepts a structured event, normalizes it for the agents, and triggers the pipeline.
