@@ -72,7 +72,7 @@ def pipeline_worker():
         except queue.Empty:
             continue
         except Exception as e:
-            print(f"[Worker ❌] Critical error in pipeline worker: {e}")
+            print(f"[Worker] Critical error in pipeline worker: {e}")
             time.sleep(5)
 
 # Start worker thread
@@ -139,6 +139,7 @@ def process_incident_autonomously(incident_id: str, run_id: str, event_data: str
         raw_incident_dict = store.get_incident(incident_id)
         if not raw_incident_dict: return
         incident_obj = SentinelIncident(**raw_incident_dict)
+        initial_severity = severity_to_score(incident_obj.severity)
 
         # ── Phase 0: Supervisor Decision ──────────────────────────────────
         push("orchestrator_running")
@@ -151,17 +152,20 @@ def process_incident_autonomously(incident_id: str, run_id: str, event_data: str
 
         decision = run_supervisor(incident_obj)
         reasoning = {"supervisor": decision.reasoning}
+        decision_actions = {action.lower() for action in decision.actions}
+        is_critical = initial_severity >= 85 or decision.priority.upper() == "CRITICAL"
+        effective_priority = "CRITICAL" if is_critical else decision.priority
         
         push(
             "orchestrator_complete",
-            priority=decision.priority,
+            priority=effective_priority,
             orchestrator_decision=decision.dict(),
             reasoning_trace=reasoning,
             analyst_recommendations=decision.analyst_recommendations,
             remediation_state="suggested" if decision.mitigation else "none",
             attestation_mode=att_mode
         )
-        print(f"[Supervisor 🧠] Strategy for {incident_id}: {decision.actions} | Priority: {decision.priority}")
+        print(f"[Supervisor] Strategy for {incident_id}: {decision.actions} | Priority: {effective_priority}")
 
         # ── Phase 1: Dynamic Execution & Enrichment ─────────────────────────
         detection = None
@@ -183,6 +187,9 @@ def process_incident_autonomously(incident_id: str, run_id: str, event_data: str
             confidence_score=detection.confidence_score,
             reasoning_trace=reasoning
         )
+        is_critical = is_critical or detection.severity >= 85
+        if is_critical:
+            push(priority="CRITICAL")
         if detection.severity >= 90:
             system_metrics.update_metric("critical_threats")
 
@@ -198,7 +205,11 @@ def process_incident_autonomously(incident_id: str, run_id: str, event_data: str
                 mitigation.triage_to_human(incident_id)
 
         # ── Phase 3: Investigation ──────────────────────────────────────────
-        if "investigate" in decision.actions:
+        should_investigate = is_critical or bool({"investigate", "investigation_agent"} & decision_actions)
+        should_generate_evidence = is_critical or bool({"generate_evidence", "evidence_agent"} & decision_actions)
+        should_publish_attestation = is_critical or bool({"publish_attestation", "attestation_agent"} & decision_actions)
+
+        if should_investigate:
             push("investigation_running", investigation_status="running")
             investigation = run_investigation(detection)
             reasoning["investigation"] = "Cross-referenced indicators with external threat intelligence APIs."
@@ -206,7 +217,7 @@ def process_incident_autonomously(incident_id: str, run_id: str, event_data: str
         else:
             push(investigation_status="skipped")
 
-        if "generate_evidence" in decision.actions:
+        if should_generate_evidence:
             push("evidence_running", evidence_status="running")
             evidence = generate_evidence(detection, investigation)
             reasoning["evidence"] = "Generated Keccak256 proof of incident integrity."
@@ -214,37 +225,61 @@ def process_incident_autonomously(incident_id: str, run_id: str, event_data: str
         else:
             push(evidence_status="skipped")
 
-        if "publish_attestation" in decision.actions:
+        if should_publish_attestation:
             push("attestation_running", attestation_status="running")
-            attestation = publish_attestation(detection, evidence)
-            if attestation.status == "Success":
-                system_metrics.update_metric("attestations_success")
-            
-            reasoning["attestation"] = f"Submitted cryptographic proof to Base Sepolia. Mode: {att_mode}"
-            push(
-                "attestation_complete",
-                attestation_status="complete",
-                attestation_mode=att_mode,
-                transaction_hash=attestation.transaction_hash,
-                contract_address=attestation.contract_address,
-                reasoning_trace=reasoning
-            )
+            try:
+                attestation = publish_attestation(detection, evidence)
+                if attestation.status == "Success":
+                    system_metrics.update_metric("attestations_success")
+
+                reasoning["attestation"] = f"Submitted cryptographic proof to Base Sepolia. Mode: {att_mode}"
+                attestation_status = "complete" if attestation.status in {"Success", "Mock"} else "failed"
+                push(
+                    "attestation_complete" if attestation_status == "complete" else None,
+                    attestation_status=attestation_status,
+                    attestation_mode=att_mode,
+                    transaction_hash=attestation.transaction_hash,
+                    contract_address=attestation.contract_address,
+                    reasoning_trace=reasoning
+                )
+                if attestation_status == "failed":
+                    current = store.get_incident(incident_id) or {}
+                    errors = list(current.get("errors", []))
+                    errors.append(f"Attestation failed: {attestation.transaction_hash}")
+                    push(errors=errors)
+            except Exception as attestation_error:
+                reasoning["attestation"] = f"Attestation failed: {attestation_error}"
+                current = store.get_incident(incident_id) or {}
+                errors = list(current.get("errors", []))
+                errors.append(f"Attestation failed: {attestation_error}")
+                push(
+                    attestation_status="failed",
+                    attestation_mode=att_mode,
+                    errors=errors,
+                    reasoning_trace=reasoning
+                )
         else:
             push(attestation_status="skipped", attestation_mode=att_mode)
 
         # ── Phase 5: Reporting ──────────────────────────────────────────────
         push("report_running", report_status="running")
+        latest_incident = store.get_incident(incident_id) or raw_incident_dict
         markdown_report = generate_trust_report(
             detection, 
             investigation, 
             evidence, 
             attestation,
             reasoning_trace=reasoning,
-            analyst_recommendations=decision.analyst_recommendations
+            analyst_recommendations=decision.analyst_recommendations,
+            incident=SentinelIncident(**latest_incident),
         )
 
         if SENTINEL_MODE == "demo":
-            markdown_report = f"## 🧪 DEMO INCIDENT\n\n{markdown_report}"
+            markdown_report = markdown_report.replace(
+                "# Sentinel SOC Incident Report\n",
+                "# Sentinel SOC Incident Report\n\n_Mode: Demo incident._\n",
+                1,
+            )
 
         ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         report_filename = f"{incident_id}_{ts}.md"
@@ -258,11 +293,11 @@ def process_incident_autonomously(incident_id: str, run_id: str, event_data: str
             report_status="complete",
             report_path=report_path,
         )
-        print(f"[Pipeline ✅] Incident {incident_id} complete. Strategy followed.")
+        print(f"[Pipeline] Incident {incident_id} complete. Strategy followed.")
 
     except Exception as e:
         err_msg = str(e)
-        print(f"[Pipeline ❌] Incident {incident_id} FAILED: {err_msg}")
+        print(f"[Pipeline] Incident {incident_id} FAILED: {err_msg}")
         store.update_incident(incident_id, status="failed", errors=[err_msg])
 
 def priority_from_severity(severity: int) -> str:
@@ -286,6 +321,47 @@ def severity_to_score(severity) -> int:
     }
 
     return mapping.get(str(severity).lower(), 50)
+
+def protect_decision_from_event(event: RuntimeEvent) -> dict:
+    live_incident = evaluate_event(event)
+    if not live_incident:
+        return {
+            "decision": "allow",
+            "severity": 0,
+            "reason": "No risky behavior detected.",
+            "recommended_action": "Allow action.",
+        }
+
+    severity = severity_to_score(live_incident.severity)
+    resource = (event.resource or "").lower()
+    risk_signals = {signal.lower() for signal in (event.riskSignals or [])}
+
+    if resource == ".env" or "secret_exfiltration" in risk_signals or severity >= 85:
+        decision = "block"
+        recommended_action = "Block action and require human security review."
+    elif severity >= 70:
+        decision = "require_approval"
+        recommended_action = "Require human approval before allowing this tool call."
+    elif severity >= 40:
+        decision = "warn"
+        recommended_action = "Allow only with warning and increased monitoring."
+    else:
+        decision = "allow"
+        recommended_action = "Allow action."
+
+    return {
+        "decision": decision,
+        "severity": severity,
+        "reason": live_incident.description,
+        "recommended_action": recommended_action,
+        "incident_preview": {
+            "type": live_incident.type,
+            "event_type": live_incident.event_type,
+            "risk_level": live_incident.risk_level,
+            "source": live_incident.source,
+            "rule_triggered": getattr(live_incident, "rule_triggered", None),
+        },
+    }
 
 def run_pipeline(incident_id: str, run_id: str, event_data: str) -> None:
     """Queues the incident. Now initially handled by the Supervisor in the worker."""
@@ -385,7 +461,7 @@ def simulation_start(background_tasks: BackgroundTasks):
 def start_live_monitoring():
     """Enable real runtime ingestion and rule detection."""
     store.set_monitoring_status(True)
-    print("🛰️ [Sentinel] Live monitoring ENABLED. Ready for ingestion.")
+    print("[Sentinel] Live monitoring ENABLED. Ready for ingestion.")
     return {"status": "monitoring_started", "mode": "LIVE"}
 
 
@@ -393,7 +469,7 @@ def start_live_monitoring():
 def stop_live_monitoring():
     """Disable runtime monitoring."""
     store.set_monitoring_status(False)
-    print("🛑 [Sentinel] Live monitoring DISABLED.")
+    print("[Sentinel] Live monitoring DISABLED.")
     return {"status": "monitoring_stopped"}
 
 
@@ -465,6 +541,18 @@ async def ingest_runtime_event(
         }
 
     return {"status": "processed", "incident_detected": False}
+
+
+@app.post("/protect/evaluate")
+async def protect_evaluate(
+    event: RuntimeEvent,
+    _: None = Depends(verify_api_key),
+):
+    """
+    Pilot Protect Mode stub.
+    Evaluates a proposed agent action without creating an incident or running the pipeline.
+    """
+    return protect_decision_from_event(event)
 
 
 @app.post("/simulate-attack")
