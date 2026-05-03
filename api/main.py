@@ -100,7 +100,7 @@ def verify_api_key(authorization: Optional[str] = Header(default=None)) -> None:
         return
 
     if authorization != f"Bearer {api_key}":
-        raise HTTPException(status_code=401, detail="Invalid or missing API key")
+        raise HTTPException(status_code=401, detail="Invalid API key")
 
 
 # ── Archive Helpers ──────────────────────────────────────────────────────────
